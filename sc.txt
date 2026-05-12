@@ -1,0 +1,41 @@
+from flask import Flask, request, jsonify
+import pandas as pd
+import pyodbc
+import threading
+
+app = Flask(__name__)
+
+# Azure SQL connection
+conn_str = "DRIVER={ODBC Driver 18 for SQL Server};SERVER=your_server.database.windows.net;DATABASE=HelpDeskDB;UID=username;PWD=password"
+
+def process_csv(file_path):
+    try:
+        df = pd.read_csv(file_path)
+        # Basic validation
+        if not all(col in df.columns for col in ["ticket_id","title","description","status","assignee"]):
+            return "Invalid CSV format"
+        # Insert into DB
+        with pyodbc.connect(conn_str) as conn:
+            cursor = conn.cursor()
+            for index, row in df.iterrows():
+                cursor.execute("""
+                    INSERT INTO Ticket (ticket_id, title, description, status, assignee)
+                    VALUES (?, ?, ?, ?, ?)
+                """, row["ticket_id"], row["title"], row["description"], row["status"], row["assignee"])
+            conn.commit()
+        return "CSV processed successfully"
+    except Exception as e:
+        return str(e)
+
+@app.route('/upload', methods=['POST'])
+def upload_csv():
+    file = request.files['file']
+    file_path = f"./{file.filename}"
+    file.save(file_path)
+    # Parallel processing
+    thread = threading.Thread(target=process_csv, args=(file_path,))
+    thread.start()
+    return jsonify({"message": "CSV upload started"}), 202
+
+if __name__ == '__main__':
+    app.run(debug=True)
